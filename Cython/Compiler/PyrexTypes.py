@@ -5933,6 +5933,24 @@ class NoMatchFound(Exception):
         super().__init__(errmsg)
 
 
+def wrong_nargs_message(func_type, actual_nargs):
+    """
+    Return the error message if a function of type 'func_type' cannot be called
+    with 'actual_nargs' arguments, otherwise None.
+    """
+    max_nargs = len(func_type.args)
+    min_nargs = max_nargs - func_type.optional_arg_count
+    if actual_nargs >= min_nargs and (func_type.has_varargs or actual_nargs <= max_nargs):
+        return None
+    if max_nargs == min_nargs and not func_type.has_varargs:
+        expectation = max_nargs
+    elif actual_nargs < min_nargs:
+        expectation = f"at least {min_nargs}"
+    else:
+        expectation = f"at most {max_nargs}"
+    return f"Call with wrong number of arguments (expected {expectation}, got {actual_nargs})"
+
+
 def map_argument_type(src_type, dst_type):
     """Return a tuple (src_type, target_type, needs_coercion).
     """
@@ -5996,16 +6014,9 @@ def best_match(arg_types, functions, fail_if_empty=False, arg_is_lvalue_array=No
             errors.append((func, error_mesg))
             continue
         # Check no. of args
-        max_nargs = len(func_type.args)
-        min_nargs = max_nargs - func_type.optional_arg_count
-        if actual_nargs < min_nargs or (not func_type.has_varargs and actual_nargs > max_nargs):
-            if max_nargs == min_nargs and not func_type.has_varargs:
-                expectation = max_nargs
-            elif actual_nargs < min_nargs:
-                expectation = f"at least {min_nargs}"
-            else:
-                expectation = f"at most {max_nargs}"
-            errors.append((func, f"Call with wrong number of arguments (expected {expectation}, got {actual_nargs})"))
+        nargs_error = wrong_nargs_message(func_type, actual_nargs)
+        if nargs_error:
+            errors.append((func, nargs_error))
             continue
         if func_type.templates:
             # For any argument/parameter pair A/P, if P is a forwarding reference,

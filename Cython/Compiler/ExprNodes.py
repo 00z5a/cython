@@ -6606,6 +6606,23 @@ class SimpleCallNode(CallNode):
                 self.result_code = "<error>"
                 return
 
+            # best_match() checks the number of arguments, but it did not run without an entry.
+            candidate_types = [func_type]
+            if self.function.is_subscript and self.function.type_indices:
+                # An explicitly specialised template function.  'func_type' comes from one
+                # declaration, but C++ may pick any overload with as many template parameters.
+                candidate_types = [
+                    alternative.type for alternative in self.function.base.entry.all_alternatives()
+                    if alternative.type.is_cfunction
+                    and len(alternative.type.templates or ()) == len(self.function.type_indices)
+                ]
+            errors = [(t, PyrexTypes.wrong_nargs_message(t, len(args))) for t in candidate_types]
+            if all(message for _, message in errors):
+                error(self.pos, str(PyrexTypes.NoMatchFound(errors, len(errors))))
+                self.type = PyrexTypes.error_type
+                self.result_code = "<error>"
+                return
+
         # Check no. of args
         max_nargs = len(func_type.args)
         expected_nargs = max_nargs - func_type.optional_arg_count
