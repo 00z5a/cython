@@ -27,7 +27,7 @@ from .PyrexTypes import py_object_type, error_type
 from .Symtab import (ModuleScope, LocalScope, ClosureScope, PropertyScope,
                      StructOrUnionScope, PyClassScope, CppClassScope, TemplateScope, GeneratorExpressionScope,
                      CppScopedEnumScope, punycodify_name)
-from .Code import UtilityCode, CCodeWriter
+from .Code import UtilityCode, TempitaUtilityCode, CCodeWriter
 from .StringEncoding import EncodedString
 from . import Future
 from . import Options
@@ -971,6 +971,7 @@ class CArgDeclNode(Node):
     is_type_arg = 0
     is_generic = 1
     is_special_method_optional = False
+    convert_from_index = False
     kw_only = 0
     pos_only = 0
     not_none = 0
@@ -3608,11 +3609,20 @@ class DefNode(FuncDefNode):
         if entry.is_special and name in ('__getitem__', '__setitem__', '__delitem__'):
             # We choose the more generic mapping protocol by default, but prefer the sequence
             # protocol here if the lookup key argument has a C integer type.
-            if len(self.args) in (2, 3) and self.args[1].type.is_int:
+            # The sequence protocol passes the key as a Py_ssize_t, which cannot hold all
+            # values of unsigned or wider types, so those are only used with it
+            # if the type is explicitly declared as a sequence.
+            if len(self.args) in (2, 3) and self.args[1].type.is_int and (
+                    env.parent_type.has_sequence_flag
+                    or (self.args[1].type.signed
+                        and self.args[1].type.rank <= PyrexTypes.c_py_ssize_t_type.rank)):
                 if PyrexTypes.c_py_ssize_t_type.rank > self.args[1].type.rank:
                     warning(self.args[1].pos,
                         f"Smaller index type '{self.args[1].type}' than 'Py_ssize_t' may get truncated in sequence protocol")
                 entry.signature = TypeSlots.sequence_subscript_signatures[name]
+            elif len(self.args) in (2, 3) and self.args[1].type.is_int:
+                # Keep accepting only the keys that the sequence protocol would accept.
+                self.args[1].convert_from_index = True
 
         prefix = env.next_id(env.scope_prefix)
         self.entry.pyfunc_cname = punycodify_name(Naming.pyfunc_prefix + prefix + name)
@@ -4735,11 +4745,22 @@ class DefNodeWrapper(FuncDefNode):
         new_type = arg.type
         # copied from CoerceFromPyTypeNode
         if new_type.from_py_function:
+            from_py_function = None
+            if arg.convert_from_index:
+                from_py_function = f"__Pyx_PyIndex_As_{new_type.specialization_name()}"
+                code.globalstate.use_utility_code(TempitaUtilityCode.load_cached(
+                    "PyIndexAsCInt", "TypeConversion.c",
+                    context={
+                        'TYPE': new_type.empty_declaration_code(),
+                        'FUNC_NAME': from_py_function,
+                        'FROM_PY_FUNCTION': new_type.from_py_function,
+                    }))
             code.putln(new_type.from_py_call_code(
                 arg.hdr_cname,
                 arg.entry.cname,
                 arg.pos,
                 code,
+                from_py_function=from_py_function,
             ))
         else:
             error(arg.pos, "Cannot convert Python object argument to type '%s'" % new_type)

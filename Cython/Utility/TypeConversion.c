@@ -866,6 +866,25 @@ static CYTHON_INLINE Py_UNICODE __Pyx_PyObject_AsPy_UNICODE(PyObject* x) {
 }
 
 
+/////////////// PyIndexAsCInt.proto ///////////////
+
+static CYTHON_INLINE {{TYPE}} {{FUNC_NAME}}(PyObject *o);
+
+/////////////// PyIndexAsCInt ///////////////
+
+// Like {{FROM_PY_FUNCTION}}(), but only accepts objects that implement "__index__",
+// as the sequence protocol does for subscript keys.
+static CYTHON_INLINE {{TYPE}} {{FUNC_NAME}}(PyObject *o) {
+    {{TYPE}} value;
+    PyObject *x;
+    if (likely(PyLong_CheckExact(o))) return {{FROM_PY_FUNCTION}}(o);
+    x = PyNumber_Index(o);
+    if (unlikely(!x)) return ({{TYPE}}) -1;
+    value = {{FROM_PY_FUNCTION}}(x);
+    Py_DECREF(x);
+    return value;
+}
+
 /////////////// CIntToPy.proto ///////////////
 
 static CYTHON_INLINE PyObject* {{TO_PY_FUNCTION}}({{TYPE}} value);
